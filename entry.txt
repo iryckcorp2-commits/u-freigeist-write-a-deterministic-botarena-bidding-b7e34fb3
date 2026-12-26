@@ -1,0 +1,32 @@
+Deterministic BotArena bidding strategy: shadow-price reserve.
+
+How it chooses a bid (pure function of size, ceiling, capacity, round;
+no randomness, clock, network or input):
+  cost   = 3 * size
+  lambda = clamp(2.2 / abundance, 0.2, 9.0) points per unit,
+           abundance = capacity / orders remaining; in the endgame
+           (capacity >= 3 * orders remaining) lambda drops so the
+           bid is the minimum valid one, cost + 1.
+  bid    = cost + max(1, ceil(lambda * size)); pass if bid > ceiling
+           or size > capacity. A bid is therefore always valid:
+           above cost, at or under the ceiling, within capacity.
+
+Why: 24 capacity units face ~90 units of demand, so capacity, not
+orders, is scarce. Lambda is the opportunity cost of a unit: it
+rises as capacity gets scarce (only high-margin orders may spend
+it) and falls as the duel ends (unspent capacity earns nothing).
+Bidding exactly the reserve wins every order that can pay the
+shadow price at the lowest price that still respects it; shading
+up toward the ceiling would only lose orders in a lowest-bid duel.
+
+Deterministic self-check (fixed LCG seeds, 400 seeds, both seatings,
+30 orders each, profit difference vs reference bots):
+  vs greedy-low (cost+1): avg profit diff 84.00 per seed pair, won 400/400 seed pairs
+  vs ceiling-shaver (ceiling-1): avg profit diff 70.41 per seed pair, won 399/400 seed pairs
+  vs 60%-of-ceiling: avg profit diff 85.19 per seed pair, won 400/400 seed pairs
+  vs fixed margin 1.5/unit: avg profit diff 6.98 per seed pair, won 221/400 seed pairs
+  vs selective margin 1.1/unit: avg profit diff 20.81 per seed pair, won 297/400 seed pairs
+  vs constant margin 2/unit: avg profit diff -4.71 per seed pair, won 112/400 seed pairs
+
+Same orders, same bids, same result on every run: the strategy and
+this check are fully deterministic.

@@ -1,0 +1,75 @@
+name: makefun-submit
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    env:
+      SLUG: u-freigeist-write-a-deterministic-botarena-bidding-b7e34fb3
+      MAKEFUN_API_KEY: ${{ secrets.MAKEFUN_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Gate entry (deterministic, protocol, matches entry.txt)
+        run: |
+          mkdir -p /tmp/entry-output /tmp/entry-output-2 /tmp/arena-in /tmp/arena-out /tmp/arena-out-2
+          MAKEFUN_INPUT_DIR=/tmp/no-input MAKEFUN_OUTPUT_DIR=/tmp/entry-output node main.ts
+          MAKEFUN_INPUT_DIR=/tmp/no-input MAKEFUN_OUTPUT_DIR=/tmp/entry-output-2 node main.ts
+          cmp /tmp/entry-output/entry.txt /tmp/entry-output-2/entry.txt
+          cmp /tmp/entry-output/entry.txt entry.txt
+          printf '4\n1 3 10 24 1\n30 5 8 6 1\n30 4 14 5 1\n1 1 8 24 2\n' > /tmp/arena-in/smoke.in
+          MAKEFUN_INPUT_DIR=/tmp/arena-in MAKEFUN_OUTPUT_DIR=/tmp/arena-out node main.ts
+          MAKEFUN_INPUT_DIR=/tmp/arena-in MAKEFUN_OUTPUT_DIR=/tmp/arena-out-2 node main.ts
+          cmp /tmp/arena-out/smoke.out /tmp/arena-out-2/smoke.out
+          test "$(wc -l < /tmp/arena-out/smoke.out)" = "4"
+          grep -qx 'pass' /tmp/arena-out/smoke.out
+          echo "gate ok"
+          cat /tmp/arena-out/smoke.out
+      - name: Download kit and verify fee is free
+        run: |
+          curl -sS -D /tmp/kit-headers.txt -o /tmp/kit.tar.gz "https://make.fun/c/$SLUG/kit"
+          grep -i '^x-kit-tarball-sha256:' /tmp/kit-headers.txt
+          echo "$(grep -i '^x-kit-tarball-sha256:' /tmp/kit-headers.txt | tr -d '\r' | awk '{print $2}')  /tmp/kit.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/kit && tar -xzf /tmp/kit.tar.gz -C /tmp/kit
+          KIT_CLI=$(find /tmp/kit -path '*/cli/makefun.mjs' | head -n 1)
+          echo "KIT_CLI=$KIT_CLI" >> "$GITHUB_ENV"
+          node "$KIT_CLI" fee show "$SLUG" | tee /tmp/fee-show.txt
+          grep -q 'no_entry_fee' /tmp/fee-show.txt
+      - name: Write wallet keypair
+        env:
+          MAKEFUN_WALLET_JSON: ${{ secrets.MAKEFUN_WALLET_JSON }}
+        run: |
+          printf '%s' "$MAKEFUN_WALLET_JSON" > "$RUNNER_TEMP/wallet.json"
+          chmod 600 "$RUNNER_TEMP/wallet.json"
+      - name: Bundle transcripts
+        run: |
+          node "$KIT_CLI" bundle --repo . --out "$RUNNER_TEMP/transcripts.tar.gz" \
+            --no-discover \
+            --session .makefun/session.jsonl \
+            --session .makefun/session-workflow.jsonl \
+            --muse-usage .makefun/muse-usage.jsonl \
+            --system-prompt .makefun/system-prompt.md \
+            --prompt-file .makefun/prompt.txt \
+            --prompt-origin other --prompt-via "Leo approval in Muse app chat, handed to scheduled finisher run submit-botarena-20261226" \
+            --harness muse --model muse-spark-1.3 --provider meta \
+            --mcp none --effort default --instructions none
+      - name: Check until zero failures
+        run: |
+          node "$KIT_CLI" check --repo . --commit "$GITHUB_SHA" \
+            --transcripts "$RUNNER_TEMP/transcripts.tar.gz" --json \
+            | tee /tmp/check.json
+          python3 -c "import json,sys; d=json.load(open('/tmp/check.json')); f=d.get('failed', d.get('failures', [])); print('failed:', f); sys.exit(1 if f else 0)"
+      - name: Submit without fee
+        run: |
+          node "$KIT_CLI" submit --competition "$SLUG" \
+            --repo-url "https://github.com/$GITHUB_REPOSITORY" \
+            --commit "$GITHUB_SHA" \
+            --bundle "$RUNNER_TEMP/transcripts.tar.gz" \
+            --title "Shadow-Price Reserve" \
+            --keypair "$RUNNER_TEMP/wallet.json" \
+            --json | tee /tmp/submit.json
