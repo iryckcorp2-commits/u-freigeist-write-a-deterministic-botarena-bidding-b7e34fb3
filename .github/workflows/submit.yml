@@ -38,7 +38,7 @@ jobs:
           mkdir -p /tmp/kit && tar -xzf /tmp/kit.tar.gz -C /tmp/kit
           KIT_CLI=$(find /tmp/kit -path '*/cli/makefun.mjs' | head -n 1)
           echo "KIT_CLI=$KIT_CLI" >> "$GITHUB_ENV"
-          node "$KIT_CLI" fee show "$SLUG" | tee /tmp/fee-show.txt || true
+          node "$KIT_CLI" fee show "$SLUG" 2>&1 | tee /tmp/fee-show.txt || true
           grep -q 'no_entry_fee' /tmp/fee-show.txt
       - name: Write wallet keypair
         env:
